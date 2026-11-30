@@ -40,6 +40,11 @@ enum ReviewState {
   PENDING
 }
 
+enum SnapshotPeriodType {
+  DAILY
+  WEEKLY
+}
+
 enum ActivityEventType {
   PUSH
   PULL_REQUEST_OPENED
@@ -103,6 +108,7 @@ model User {
   reviews         Review[]          @relation("ReviewAuthorUser")
   activityEvents  ActivityEvent[]
   syncRuns        SyncRun[]
+  metricSnapshots MetricSnapshot[]
 
   @@map("users")
 }
@@ -221,6 +227,7 @@ model Repository {
   pullRequests   PullRequest[]
   activityEvents ActivityEvent[]
   webhookDeliveries WebhookDelivery[]
+  metricSnapshots   MetricSnapshot[]
 
   @@index([workspaceId])
   @@index([fullName])
@@ -411,4 +418,36 @@ model WebhookDelivery {
   @@index([githubRepositoryId])
   @@index([receivedAt])
   @@map("webhook_deliveries")
+}
+
+model MetricSnapshot {
+  id                  String             @id @default(uuid())
+  userId              String             @map("user_id")
+  repositoryId        String?            @map("repository_id")
+  periodType          SnapshotPeriodType @map("period_type")
+  periodStart         DateTime           @map("period_start")
+  periodEnd           DateTime           @map("period_end")
+  totalCommits        Int                @default(0) @map("total_commits")
+  totalPullRequests   Int                @default(0) @map("total_pull_requests")
+  mergedPullRequests  Int                @default(0) @map("merged_pull_requests")
+  openPullRequests    Int                @default(0) @map("open_pull_requests")
+  closedPullRequests  Int                @default(0) @map("closed_pull_requests")
+  mergeRate           Float?             @map("merge_rate")
+  averageTimeToMerge  Int?               @map("average_time_to_merge")
+  totalReviews        Int                @default(0) @map("total_reviews")
+  approvedReviews     Int                @default(0) @map("approved_reviews")
+  changesRequested    Int                @default(0) @map("changes_requested")
+  uniqueContributors  Int                @default(0) @map("unique_contributors")
+  calculatedAt        DateTime           @default(now()) @map("calculated_at")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repository Repository? @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, repositoryId, periodType, periodStart])
+  @@index([userId])
+  @@index([repositoryId])
+  @@index([periodType, periodStart])
+  @@map("metric_snapshots")
 }
