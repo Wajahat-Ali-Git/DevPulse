@@ -10,9 +10,10 @@ import { AuthModule, AuthMiddleware, JwtAuthGuard, RolesGuard } from './auth';
 import { RepositoriesModule } from './repositories';
 import { WebhooksModule } from './webhooks';
 import { MetricsModule } from './metrics';
+import { AnalyticsModule } from './analytics';
 
 @Module({
-  imports: [HealthModule, AuthModule, RepositoriesModule, WebhooksModule, MetricsModule],
+  imports: [HealthModule, AuthModule, RepositoriesModule, WebhooksModule, MetricsModule, AnalyticsModule],
   controllers: [AppController],
   providers: [
     AppService,
