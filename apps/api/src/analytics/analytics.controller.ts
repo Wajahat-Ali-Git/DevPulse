@@ -1,10 +1,18 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { SnapshotPeriodType } from '@devpulse/database';
 import { AnalyticsService } from './analytics.service';
+import {
+  AnalyticsQueueService,
+  CalculationTriggerType,
+} from './analytics-queue.service';
 import { Granularity } from '../metrics/commit-metrics.service';
 
 @Controller('analytics')
 export class AnalyticsController {
-  constructor(private readonly analyticsService: AnalyticsService) {}
+  constructor(
+    private readonly analyticsService: AnalyticsService,
+    private readonly analyticsQueue: AnalyticsQueueService,
+  ) {}
 
   /**
    * GET /analytics/repositories/:repositoryId
@@ -46,5 +54,40 @@ export class AnalyticsController {
       to: to ? new Date(to) : undefined,
       bypassCache: bypassCache === 'true',
     });
+  }
+
+  /**
+   * POST /analytics/calculations/trigger
+   * Manually or administratively triggers an asynchronous BullMQ calculation job.
+   */
+  @Post('calculations/trigger')
+  async triggerCalculation(
+    @Body()
+    body: {
+      userId?: string | null;
+      repositoryId?: string | null;
+      periodType: SnapshotPeriodType;
+      periodStart: string;
+      periodEnd: string;
+      trigger?: CalculationTriggerType;
+    },
+  ) {
+    return this.analyticsQueue.enqueueCalculation({
+      userId: body.userId ?? null,
+      repositoryId: body.repositoryId ?? null,
+      periodType: body.periodType,
+      periodStart: new Date(body.periodStart),
+      periodEnd: new Date(body.periodEnd),
+      trigger: body.trigger ?? 'manual',
+    });
+  }
+
+  /**
+   * GET /analytics/calculations/:jobId
+   * Returns calculation run status and failure details.
+   */
+  @Get('calculations/:jobId')
+  async getCalculationStatus(@Param('jobId') jobId: string) {
+    return this.analyticsQueue.getRunStatus(jobId);
   }
 }

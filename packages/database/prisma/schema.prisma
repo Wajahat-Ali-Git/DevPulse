@@ -45,6 +45,13 @@ enum SnapshotPeriodType {
   WEEKLY
 }
 
+enum CalculationRunStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 enum ActivityEventType {
   PUSH
   PULL_REQUEST_OPENED
@@ -450,4 +457,26 @@ model MetricSnapshot {
   @@index([repositoryId])
   @@index([periodType, periodStart])
   @@map("metric_snapshots")
+}
+
+model AnalyticsCalculationRun {
+  id           String               @id @default(uuid())
+  jobId        String               @unique @map("job_id")
+  userId       String?              @map("user_id")
+  repositoryId String?              @map("repository_id")
+  periodType   SnapshotPeriodType   @map("period_type")
+  periodStart  DateTime             @map("period_start")
+  periodEnd    DateTime             @map("period_end")
+  trigger      String
+  status       CalculationRunStatus @default(QUEUED)
+  error        String?
+  startedAt    DateTime?            @map("started_at")
+  completedAt  DateTime?            @map("completed_at")
+  createdAt    DateTime             @default(now()) @map("created_at")
+  updatedAt    DateTime             @updatedAt @map("updated_at")
+
+  @@index([repositoryId])
+  @@index([userId])
+  @@index([status])
+  @@map("analytics_calculation_runs")
 }

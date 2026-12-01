@@ -44,3 +44,4 @@ ALTER TABLE "metric_snapshots" ADD CONSTRAINT "metric_snapshots_user_id_fkey" FO
 
 -- AddForeignKey
 ALTER TABLE "metric_snapshots" ADD CONSTRAINT "metric_snapshots_repository_id_fkey" FOREIGN KEY ("repository_id") REFERENCES "repositories"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
