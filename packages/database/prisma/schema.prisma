@@ -274,6 +274,8 @@ model Commit {
   @@index([authorEmail])
   @@index([authorDate])
   @@index([sha])
+  @@index([repositoryId, authorDate])
+  @@index([authorUserId, authorDate])
   @@map("commits")
 }
 
@@ -317,6 +319,9 @@ model PullRequest {
   @@index([authorUsername])
   @@index([githubUpdatedAt])
   @@index([createdAt])
+  @@index([repositoryId, githubCreatedAt])
+  @@index([repositoryId, mergedAt])
+  @@index([authorUserId, githubCreatedAt])
   @@map("pull_requests")
 }
 
@@ -342,6 +347,8 @@ model Review {
   @@index([state])
   @@index([authorUsername])
   @@index([submittedAt])
+  @@index([pullRequestId, submittedAt])
+  @@index([authorUserId, submittedAt])
   @@map("reviews")
 }
 
