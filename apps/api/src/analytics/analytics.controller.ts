@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { SnapshotPeriodType } from '@devpulse/database';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AnalyticsService } from './analytics.service';
 import {
   AnalyticsQueueService,
@@ -13,6 +14,71 @@ export class AnalyticsController {
     private readonly analyticsService: AnalyticsService,
     private readonly analyticsQueue: AnalyticsQueueService,
   ) {}
+
+  /**
+   * GET /api/v1/analytics/overview
+   * Aggregated overview across the authenticated user's connected GitHub repositories.
+   */
+  @Get('overview')
+  async getOverview(
+    @CurrentUser('sub') userId: string,
+    @Query('workspaceId') workspaceId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.analyticsService.getUserOverview({
+      userId,
+      workspaceId,
+      from: from ? new Date(from) : undefined,
+      to: to ? new Date(to) : undefined,
+    });
+  }
+
+  /**
+   * GET /api/v1/analytics/activity
+   * Daily or weekly activity trends across the authenticated user's connected repositories.
+   */
+  @Get('activity')
+  async getActivity(
+    @CurrentUser('sub') userId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('workspaceId') workspaceId?: string,
+    @Query('granularity') granularity?: Granularity,
+  ) {
+    const end = to ? new Date(to) : new Date();
+    const start = from
+      ? new Date(from)
+      : new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    return this.analyticsService.getUserActivity({
+      userId,
+      workspaceId,
+      from: start,
+      to: end,
+      granularity,
+    });
+  }
+
+  /**
+   * GET /api/v1/analytics/contributions
+   * Per-repository contribution breakdown across the authenticated user's connected repositories.
+   */
+  @Get('contributions')
+  async getContributions(
+    @CurrentUser('sub') userId: string,
+    @Query('workspaceId') workspaceId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const data = await this.analyticsService.getUserContributions({
+      userId,
+      workspaceId,
+      from: from ? new Date(from) : undefined,
+      to: to ? new Date(to) : undefined,
+    });
+    return { data };
+  }
 
   /**
    * GET /analytics/repositories/:repositoryId

@@ -184,6 +184,93 @@ async function runTests() {
     console.log('✔ getUserAnalytics: handles empty datasets cleanly');
   }
 
+  // 5. User-level overview across connected repositories
+  {
+    const { commitMetrics, prMetrics, reviewMetrics } = makeMockMetrics();
+    const db = {
+      client: {
+        $queryRaw: makeQueryRawFn([
+          [{ total_repos: BigInt(4) }],
+          [{ total_commits: BigInt(120), unique_contributors: BigInt(6) }],
+          [
+            { state: 'OPEN', count: BigInt(2) },
+            { state: 'CLOSED', count: BigInt(3) },
+            { state: 'MERGED', count: BigInt(9) },
+          ],
+          [
+            { state: 'APPROVED', count: BigInt(15) },
+            { state: 'COMMENTED', count: BigInt(5) },
+          ],
+        ]),
+      },
+    } as any;
+
+    const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
+    const overview = await service.getUserOverview({ userId: 'user-1' });
+    assert.strictEqual(overview.totalRepositories, 4);
+    assert.strictEqual(overview.commits.total, 120);
+    assert.strictEqual(overview.commits.uniqueContributors, 6);
+    assert.strictEqual(overview.pullRequests.total, 14);
+    assert.strictEqual(overview.pullRequests.mergeRatePercent, 75);
+    assert.strictEqual(overview.reviews.total, 20);
+    console.log('✔ getUserOverview: aggregates metrics across connected repositories');
+  }
+
+  // 6. User-level activity trends
+  {
+    const { commitMetrics, prMetrics, reviewMetrics } = makeMockMetrics();
+    const db = {
+      client: {
+        $queryRaw: makeQueryRawFn([
+          [{ period: new Date('2024-03-01T00:00:00Z'), count: BigInt(5) }],
+          [{ period: new Date('2024-03-01T00:00:00Z'), count: BigInt(2) }],
+          [{ period: new Date('2024-03-01T00:00:00Z'), count: BigInt(1) }],
+          [{ period: new Date('2024-03-01T00:00:00Z'), count: BigInt(3) }],
+        ]),
+      },
+    } as any;
+
+    const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
+    const activity = await service.getUserActivity({
+      userId: 'user-1',
+      from: new Date('2024-03-01'),
+      to: new Date('2024-03-07'),
+      granularity: 'day',
+    });
+    assert.strictEqual(activity.commits[0].count, 5);
+    assert.strictEqual(activity.pullRequestsCreated[0].count, 2);
+    assert.strictEqual(activity.pullRequestsMerged[0].count, 1);
+    assert.strictEqual(activity.reviews[0].count, 3);
+    console.log('✔ getUserActivity: returns daily/weekly activity trends');
+  }
+
+  // 7. User-level contributions per repository
+  {
+    const { commitMetrics, prMetrics, reviewMetrics } = makeMockMetrics();
+    const db = {
+      client: {
+        $queryRaw: makeQueryRawFn([
+          [
+            {
+              repository_id: 'repo-1',
+              full_name: 'org/repo-1',
+              commits: BigInt(30),
+              pull_requests: BigInt(4),
+              reviews: BigInt(8),
+            },
+          ],
+        ]),
+      },
+    } as any;
+
+    const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
+    const contributions = await service.getUserContributions({ userId: 'user-1' });
+    assert.strictEqual(contributions.length, 1);
+    assert.strictEqual(contributions[0].fullName, 'org/repo-1');
+    assert.strictEqual(contributions[0].commits, 30);
+    console.log('✔ getUserContributions: returns per-repository contribution breakdown');
+  }
+
   console.log('\n✅ All AnalyticsService tests passed!');
 }
 

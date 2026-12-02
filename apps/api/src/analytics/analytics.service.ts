@@ -358,4 +358,283 @@ export class AnalyticsService {
 
     return result;
   }
+
+  // ---------------------------------------------------------------------------
+  // User-level Overview across connected GitHub repositories
+  // ---------------------------------------------------------------------------
+
+  async getUserOverview(options: {
+    userId: string;
+    workspaceId?: string;
+    from?: Date;
+    to?: Date;
+  }): Promise<{
+    userId: string;
+    totalRepositories: number;
+    commits: { total: number; uniqueContributors: number };
+    pullRequests: {
+      total: number;
+      open: number;
+      closed: number;
+      merged: number;
+      mergeRatePercent: number | null;
+    };
+    reviews: {
+      total: number;
+      approved: number;
+      changesRequested: number;
+      commented: number;
+      dismissed: number;
+    };
+  }> {
+    const { userId, workspaceId, from, to } = options;
+
+    const wsFilter = workspaceId ? Prisma.sql`AND r.workspace_id = ${workspaceId}` : Prisma.empty;
+    const cFrom = from ? Prisma.sql`AND c.author_date >= ${from}` : Prisma.empty;
+    const cTo = to ? Prisma.sql`AND c.author_date <= ${to}` : Prisma.empty;
+    const prFrom = from ? Prisma.sql`AND pr.github_created_at >= ${from}` : Prisma.empty;
+    const prTo = to ? Prisma.sql`AND pr.github_created_at <= ${to}` : Prisma.empty;
+    const revFrom = from ? Prisma.sql`AND rev.submitted_at >= ${from}` : Prisma.empty;
+    const revTo = to ? Prisma.sql`AND rev.submitted_at <= ${to}` : Prisma.empty;
+
+    const [repoRows, commitRows, prRows, reviewRows] = await Promise.all([
+      this.database.client.$queryRaw<Array<{ total_repos: bigint }>>`
+        SELECT COUNT(DISTINCT r.id)::bigint AS total_repos
+        FROM repositories r
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          ${wsFilter}
+      `,
+      this.database.client.$queryRaw<Array<{ total_commits: bigint; unique_contributors: bigint }>>`
+        SELECT
+          COUNT(c.id)::bigint AS total_commits,
+          COUNT(DISTINCT COALESCE(c.author_user_id, c.author_email))::bigint AS unique_contributors
+        FROM commits c
+        INNER JOIN repositories r ON r.id = c.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          ${wsFilter}
+          ${cFrom}
+          ${cTo}
+      `,
+      this.database.client.$queryRaw<RawStateCountRow[]>`
+        SELECT pr.state::text AS state, COUNT(*)::bigint AS count
+        FROM pull_requests pr
+        INNER JOIN repositories r ON r.id = pr.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          ${wsFilter}
+          ${prFrom}
+          ${prTo}
+        GROUP BY pr.state
+      `,
+      this.database.client.$queryRaw<RawStateCountRow[]>`
+        SELECT rev.state::text AS state, COUNT(*)::bigint AS count
+        FROM reviews rev
+        INNER JOIN pull_requests pr ON pr.id = rev.pull_request_id
+        INNER JOIN repositories r ON r.id = pr.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          AND rev.submitted_at IS NOT NULL
+          AND rev.state != 'PENDING'
+          ${wsFilter}
+          ${revFrom}
+          ${revTo}
+        GROUP BY rev.state
+      `,
+    ]);
+
+    const totalRepositories = Number(repoRows[0]?.total_repos ?? 0);
+    const totalCommits = Number(commitRows[0]?.total_commits ?? 0);
+    const uniqueContributors = Number(commitRows[0]?.unique_contributors ?? 0);
+
+    const prCounts: Record<string, number> = {};
+    for (const row of prRows) prCounts[row.state] = Number(row.count);
+    const open = prCounts['OPEN'] ?? 0;
+    const closed = prCounts['CLOSED'] ?? 0;
+    const merged = prCounts['MERGED'] ?? 0;
+    const prTotal = open + closed + merged;
+    const eligibleClosed = closed + merged;
+    const mergeRatePercent =
+      eligibleClosed > 0 ? Math.round((merged / eligibleClosed) * 10000) / 100 : null;
+
+    const revCounts: Record<string, number> = {};
+    for (const row of reviewRows) revCounts[row.state] = Number(row.count);
+    const approved = revCounts['APPROVED'] ?? 0;
+    const changesRequested = revCounts['CHANGES_REQUESTED'] ?? 0;
+    const commented = revCounts['COMMENTED'] ?? 0;
+    const dismissed = revCounts['DISMISSED'] ?? 0;
+
+    return {
+      userId,
+      totalRepositories,
+      commits: { total: totalCommits, uniqueContributors },
+      pullRequests: { total: prTotal, open, closed, merged, mergeRatePercent },
+      reviews: {
+        total: approved + changesRequested + commented,
+        approved,
+        changesRequested,
+        commented,
+        dismissed,
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // User-level Activity Trends (daily or weekly)
+  // ---------------------------------------------------------------------------
+
+  async getUserActivity(options: {
+    userId: string;
+    workspaceId?: string;
+    from: Date;
+    to: Date;
+    granularity?: Granularity;
+  }): Promise<{
+    granularity: Granularity;
+    commits: CommitCountByDate[];
+    pullRequestsCreated: PrCountByDate[];
+    pullRequestsMerged: PrCountByDate[];
+    reviews: ReviewCountByDate[];
+  }> {
+    const { userId, workspaceId, from, to, granularity = 'day' } = options;
+    const truncUnit = granularity === 'week' ? Prisma.sql`'week'` : Prisma.sql`'day'`;
+    const wsFilter = workspaceId ? Prisma.sql`AND r.workspace_id = ${workspaceId}` : Prisma.empty;
+
+    const [commitRows, prCreatedRows, prMergedRows, reviewRows] = await Promise.all([
+      this.database.client.$queryRaw<Array<{ period: Date; count: bigint }>>`
+        SELECT DATE_TRUNC(${truncUnit}, c.author_date) AS period, COUNT(*)::bigint AS count
+        FROM commits c
+        INNER JOIN repositories r ON r.id = c.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          AND c.author_date BETWEEN ${from} AND ${to}
+          ${wsFilter}
+        GROUP BY 1
+        ORDER BY 1
+      `,
+      this.database.client.$queryRaw<Array<{ period: Date; count: bigint }>>`
+        SELECT DATE_TRUNC(${truncUnit}, pr.github_created_at) AS period, COUNT(*)::bigint AS count
+        FROM pull_requests pr
+        INNER JOIN repositories r ON r.id = pr.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          AND pr.github_created_at BETWEEN ${from} AND ${to}
+          ${wsFilter}
+        GROUP BY 1
+        ORDER BY 1
+      `,
+      this.database.client.$queryRaw<Array<{ period: Date; count: bigint }>>`
+        SELECT DATE_TRUNC(${truncUnit}, pr.merged_at) AS period, COUNT(*)::bigint AS count
+        FROM pull_requests pr
+        INNER JOIN repositories r ON r.id = pr.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          AND pr.state = 'MERGED'
+          AND pr.merged_at IS NOT NULL
+          AND pr.merged_at BETWEEN ${from} AND ${to}
+          ${wsFilter}
+        GROUP BY 1
+        ORDER BY 1
+      `,
+      this.database.client.$queryRaw<Array<{ period: Date; count: bigint }>>`
+        SELECT DATE_TRUNC(${truncUnit}, rev.submitted_at) AS period, COUNT(*)::bigint AS count
+        FROM reviews rev
+        INNER JOIN pull_requests pr ON pr.id = rev.pull_request_id
+        INNER JOIN repositories r ON r.id = pr.repository_id
+        INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+        WHERE wm.user_id = ${userId}
+          AND rev.submitted_at IS NOT NULL
+          AND rev.state != 'PENDING'
+          AND rev.submitted_at BETWEEN ${from} AND ${to}
+          ${wsFilter}
+        GROUP BY 1
+        ORDER BY 1
+      `,
+    ]);
+
+    const mapRows = (rows: Array<{ period: Date; count: bigint }>) =>
+      rows.map((r) => ({ date: r.period.toISOString().slice(0, 10), count: Number(r.count) }));
+
+    return {
+      granularity,
+      commits: mapRows(commitRows),
+      pullRequestsCreated: mapRows(prCreatedRows),
+      pullRequestsMerged: mapRows(prMergedRows),
+      reviews: mapRows(reviewRows),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // User-level Contributions per connected repository
+  // ---------------------------------------------------------------------------
+
+  async getUserContributions(options: {
+    userId: string;
+    workspaceId?: string;
+    from?: Date;
+    to?: Date;
+  }): Promise<
+    Array<{
+      repositoryId: string;
+      fullName: string;
+      commits: number;
+      pullRequests: number;
+      reviews: number;
+    }>
+  > {
+    const { userId, workspaceId, from, to } = options;
+    const wsFilter = workspaceId ? Prisma.sql`AND r.workspace_id = ${workspaceId}` : Prisma.empty;
+    const cFrom = from ? Prisma.sql`AND c.author_date >= ${from}` : Prisma.empty;
+    const cTo = to ? Prisma.sql`AND c.author_date <= ${to}` : Prisma.empty;
+    const prFrom = from ? Prisma.sql`AND pr.github_created_at >= ${from}` : Prisma.empty;
+    const prTo = to ? Prisma.sql`AND pr.github_created_at <= ${to}` : Prisma.empty;
+    const revFrom = from ? Prisma.sql`AND rev.submitted_at >= ${from}` : Prisma.empty;
+    const revTo = to ? Prisma.sql`AND rev.submitted_at <= ${to}` : Prisma.empty;
+
+    const rows = await this.database.client.$queryRaw<
+      Array<{
+        repository_id: string;
+        full_name: string;
+        commits: bigint;
+        pull_requests: bigint;
+        reviews: bigint;
+      }>
+    >`
+      SELECT
+        r.id AS repository_id,
+        r.full_name,
+        COUNT(DISTINCT c.id)::bigint AS commits,
+        COUNT(DISTINCT pr.id)::bigint AS pull_requests,
+        COUNT(DISTINCT rev.id)::bigint AS reviews
+      FROM repositories r
+      INNER JOIN workspace_members wm ON wm.workspace_id = r.workspace_id
+      LEFT JOIN commits c
+        ON c.repository_id = r.id
+        ${cFrom}
+        ${cTo}
+      LEFT JOIN pull_requests pr
+        ON pr.repository_id = r.id
+        ${prFrom}
+        ${prTo}
+      LEFT JOIN reviews rev
+        ON rev.pull_request_id = pr.id
+        AND rev.submitted_at IS NOT NULL
+        AND rev.state != 'PENDING'
+        ${revFrom}
+        ${revTo}
+      WHERE wm.user_id = ${userId}
+        ${wsFilter}
+      GROUP BY r.id, r.full_name
+      ORDER BY commits DESC, pull_requests DESC
+    `;
+
+    return rows.map((r) => ({
+      repositoryId: r.repository_id,
+      fullName: r.full_name,
+      commits: Number(r.commits),
+      pullRequests: Number(r.pull_requests),
+      reviews: Number(r.reviews),
+    }));
+  }
 }
