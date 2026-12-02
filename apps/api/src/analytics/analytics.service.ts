@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@devpulse/database';
 import { Logger } from '@devpulse/logger';
 import { DatabaseService } from '../database.service';
@@ -636,5 +636,95 @@ export class AnalyticsService {
       pullRequests: Number(r.pull_requests),
       reviews: Number(r.reviews),
     }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Repository Ownership Verification
+  // ---------------------------------------------------------------------------
+
+  async verifyRepositoryOwnership(repositoryId: string, userId: string): Promise<void> {
+    const repo = await this.database.client.repository.findUnique({
+      where: { id: repositoryId },
+      select: { id: true, workspaceId: true },
+    });
+
+    if (!repo) {
+      throw new NotFoundException(`Repository "${repositoryId}" not found`);
+    }
+
+    const membership = await this.database.client.workspaceMember.findUnique({
+      where: {
+        workspaceId_userId: {
+          workspaceId: repo.workspaceId,
+          userId,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!membership) {
+      throw new ForbiddenException('You do not have access to this repository');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Repository-level Activity Trends (daily or weekly)
+  // ---------------------------------------------------------------------------
+
+  async getRepositoryActivity(options: {
+    repositoryId: string;
+    from: Date;
+    to: Date;
+    granularity?: Granularity;
+  }): Promise<{
+    repositoryId: string;
+    granularity: Granularity;
+    commits: CommitCountByDate[];
+    pullRequestsCreated: PrCountByDate[];
+    pullRequestsMerged: PrCountByDate[];
+    reviews: ReviewCountByDate[];
+  }> {
+    const { repositoryId, from, to, granularity = 'day' } = options;
+
+    const [commits, pullRequestsCreated, pullRequestsMerged, reviews] = await Promise.all([
+      granularity === 'week'
+        ? this.commitMetrics.getWeeklyCommitCounts({ repositoryId, from, to })
+        : this.commitMetrics.getDailyCommitCounts({ repositoryId, from, to }),
+      this.prMetrics.getPrsCreatedOverTime({ repositoryId, from, to, granularity }),
+      this.prMetrics.getPrsMergedOverTime({ repositoryId, from, to, granularity }),
+      this.reviewMetrics.getReviewActivityTrend({ repositoryId, from, to, granularity }),
+    ]);
+
+    return {
+      repositoryId,
+      granularity,
+      commits,
+      pullRequestsCreated,
+      pullRequestsMerged,
+      reviews,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Repository-level Contributors
+  // ---------------------------------------------------------------------------
+
+  async getRepositoryContributors(options: {
+    repositoryId: string;
+    from?: Date;
+    to?: Date;
+  }) {
+    const { repositoryId, from, to } = options;
+
+    const [commitContributors, reviewers] = await Promise.all([
+      this.commitMetrics.getUniqueContributors({ repositoryId, from, to }),
+      this.reviewMetrics.getUniqueReviewers({ repositoryId, from, to }),
+    ]);
+
+    return {
+      repositoryId,
+      commitContributors,
+      reviewers,
+    };
   }
 }

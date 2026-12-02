@@ -81,23 +81,70 @@ export class AnalyticsController {
   }
 
   /**
-   * GET /analytics/repositories/:repositoryId
+   * GET /api/v1/analytics/repositories/:repositoryId
    * Returns aggregated commit, pull request, and review analytics for a repository.
    */
   @Get('repositories/:repositoryId')
   async getRepositoryAnalytics(
     @Param('repositoryId') repositoryId: string,
+    @CurrentUser('sub') userId: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('granularity') granularity?: Granularity,
     @Query('bypassCache') bypassCache?: string,
   ) {
+    await this.analyticsService.verifyRepositoryOwnership(repositoryId, userId);
     return this.analyticsService.getRepositoryAnalytics({
       repositoryId,
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
       granularity,
       bypassCache: bypassCache === 'true',
+    });
+  }
+
+  /**
+   * GET /api/v1/analytics/repositories/:repositoryId/activity
+   * Returns daily or weekly commit, PR, and review trends for a repository.
+   */
+  @Get('repositories/:repositoryId/activity')
+  async getRepositoryActivity(
+    @Param('repositoryId') repositoryId: string,
+    @CurrentUser('sub') userId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('granularity') granularity?: Granularity,
+  ) {
+    await this.analyticsService.verifyRepositoryOwnership(repositoryId, userId);
+    const end = to ? new Date(to) : new Date();
+    const start = from
+      ? new Date(from)
+      : new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    return this.analyticsService.getRepositoryActivity({
+      repositoryId,
+      from: start,
+      to: end,
+      granularity,
+    });
+  }
+
+  /**
+   * GET /api/v1/analytics/repositories/:repositoryId/contributors
+   * Returns commit contributors and reviewers for a repository.
+   */
+  @Get('repositories/:repositoryId/contributors')
+  async getRepositoryContributors(
+    @Param('repositoryId') repositoryId: string,
+    @CurrentUser('sub') userId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    await this.analyticsService.verifyRepositoryOwnership(repositoryId, userId);
+    return this.analyticsService.getRepositoryContributors({
+      repositoryId,
+      from: from ? new Date(from) : undefined,
+      to: to ? new Date(to) : undefined,
     });
   }
 

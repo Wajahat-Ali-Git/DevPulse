@@ -271,6 +271,73 @@ async function runTests() {
     console.log('✔ getUserContributions: returns per-repository contribution breakdown');
   }
 
+  // 8. Repository ownership verification
+  {
+    const { commitMetrics, prMetrics, reviewMetrics } = makeMockMetrics();
+    const db = {
+      client: {
+        $queryRaw: makeQueryRawFn([]),
+        repository: {
+          findUnique: async ({ where }: any) =>
+            where.id === 'repo-1' ? { id: 'repo-1', workspaceId: 'ws-1' } : null,
+        },
+        workspaceMember: {
+          findUnique: async ({ where }: any) =>
+            where.workspaceId_userId.userId === 'user-1' ? { id: 'wm-1' } : null,
+        },
+      },
+    } as any;
+
+    const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
+    await service.verifyRepositoryOwnership('repo-1', 'user-1');
+
+    let threwNotFound = false;
+    try {
+      await service.verifyRepositoryOwnership('missing-repo', 'user-1');
+    } catch {
+      threwNotFound = true;
+    }
+    assert.strictEqual(threwNotFound, true, 'throws when repository does not exist');
+
+    let threwForbidden = false;
+    try {
+      await service.verifyRepositoryOwnership('repo-1', 'other-user');
+    } catch {
+      threwForbidden = true;
+    }
+    assert.strictEqual(threwForbidden, true, 'throws when user is not a workspace member');
+    console.log('✔ verifyRepositoryOwnership: enforces repository existence and workspace membership');
+  }
+
+  // 9. Repository activity & contributors
+  {
+    const { commitMetrics, prMetrics, reviewMetrics } = makeMockMetrics({ uniqueContributors: 3 });
+    commitMetrics.getWeeklyCommitCounts = async () => [{ date: '2024-03-04', count: 11 }];
+    reviewMetrics.getUniqueReviewers = async () => ({
+      resolvedCount: 2,
+      unresolvedCount: 0,
+      totalCount: 2,
+      reviewers: [],
+    });
+
+    const db = { client: { $queryRaw: makeQueryRawFn([]) } } as any;
+    const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
+
+    const activity = await service.getRepositoryActivity({
+      repositoryId: 'repo-1',
+      from: new Date('2024-03-01'),
+      to: new Date('2024-03-10'),
+      granularity: 'week',
+    });
+    assert.strictEqual(activity.granularity, 'week');
+    assert.strictEqual(activity.commits[0].count, 11);
+
+    const contributors = await service.getRepositoryContributors({ repositoryId: 'repo-1' });
+    assert.strictEqual(contributors.commitContributors.totalCount, 3);
+    assert.strictEqual(contributors.reviewers.totalCount, 2);
+    console.log('✔ getRepositoryActivity & getRepositoryContributors: return weekly trends and contributors');
+  }
+
   console.log('\n✅ All AnalyticsService tests passed!');
 }
 
