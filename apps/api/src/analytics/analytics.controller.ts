@@ -6,7 +6,10 @@ import {
   AnalyticsQueueService,
   CalculationTriggerType,
 } from './analytics-queue.service';
-import { Granularity } from '../metrics/commit-metrics.service';
+import {
+  AnalyticsQueryDto,
+  parseAndValidateAnalyticsQuery,
+} from './dto/analytics-query.dto';
 
 @Controller('analytics')
 export class AnalyticsController {
@@ -22,15 +25,14 @@ export class AnalyticsController {
   @Get('overview')
   async getOverview(
     @CurrentUser('sub') userId: string,
-    @Query('workspaceId') workspaceId?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
+    @Query() query: AnalyticsQueryDto,
   ) {
+    const { workspaceId, from, to } = parseAndValidateAnalyticsQuery(query);
     return this.analyticsService.getUserOverview({
       userId,
       workspaceId,
-      from: from ? new Date(from) : undefined,
-      to: to ? new Date(to) : undefined,
+      from,
+      to,
     });
   }
 
@@ -41,22 +43,18 @@ export class AnalyticsController {
   @Get('activity')
   async getActivity(
     @CurrentUser('sub') userId: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('workspaceId') workspaceId?: string,
-    @Query('granularity') granularity?: Granularity,
+    @Query() query: AnalyticsQueryDto,
   ) {
-    const end = to ? new Date(to) : new Date();
-    const start = from
-      ? new Date(from)
-      : new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const { workspaceId, from, to, period } = parseAndValidateAnalyticsQuery(query);
+    const end = to ?? new Date();
+    const start = from ?? new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
 
     return this.analyticsService.getUserActivity({
       userId,
       workspaceId,
       from: start,
       to: end,
-      granularity,
+      granularity: period,
     });
   }
 
@@ -67,17 +65,29 @@ export class AnalyticsController {
   @Get('contributions')
   async getContributions(
     @CurrentUser('sub') userId: string,
-    @Query('workspaceId') workspaceId?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
+    @Query() query: AnalyticsQueryDto,
   ) {
-    const data = await this.analyticsService.getUserContributions({
+    const { workspaceId, from, to, page, limit } = parseAndValidateAnalyticsQuery(query);
+    const all = await this.analyticsService.getUserContributions({
       userId,
       workspaceId,
-      from: from ? new Date(from) : undefined,
-      to: to ? new Date(to) : undefined,
+      from,
+      to,
     });
-    return { data };
+
+    const total = all.length;
+    const startIndex = (page - 1) * limit;
+    const data = all.slice(startIndex, startIndex + limit);
+
+    return {
+      data,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
   /**
@@ -88,18 +98,16 @@ export class AnalyticsController {
   async getRepositoryAnalytics(
     @Param('repositoryId') repositoryId: string,
     @CurrentUser('sub') userId: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('granularity') granularity?: Granularity,
-    @Query('bypassCache') bypassCache?: string,
+    @Query() query: AnalyticsQueryDto,
   ) {
     await this.analyticsService.verifyRepositoryOwnership(repositoryId, userId);
+    const { from, to, period, bypassCache } = parseAndValidateAnalyticsQuery(query);
     return this.analyticsService.getRepositoryAnalytics({
       repositoryId,
-      from: from ? new Date(from) : undefined,
-      to: to ? new Date(to) : undefined,
-      granularity,
-      bypassCache: bypassCache === 'true',
+      from,
+      to,
+      granularity: period,
+      bypassCache,
     });
   }
 
@@ -111,21 +119,18 @@ export class AnalyticsController {
   async getRepositoryActivity(
     @Param('repositoryId') repositoryId: string,
     @CurrentUser('sub') userId: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('granularity') granularity?: Granularity,
+    @Query() query: AnalyticsQueryDto,
   ) {
     await this.analyticsService.verifyRepositoryOwnership(repositoryId, userId);
-    const end = to ? new Date(to) : new Date();
-    const start = from
-      ? new Date(from)
-      : new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const { from, to, period } = parseAndValidateAnalyticsQuery(query);
+    const end = to ?? new Date();
+    const start = from ?? new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
 
     return this.analyticsService.getRepositoryActivity({
       repositoryId,
       from: start,
       to: end,
-      granularity,
+      granularity: period,
     });
   }
 
@@ -137,14 +142,14 @@ export class AnalyticsController {
   async getRepositoryContributors(
     @Param('repositoryId') repositoryId: string,
     @CurrentUser('sub') userId: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
+    @Query() query: AnalyticsQueryDto,
   ) {
     await this.analyticsService.verifyRepositoryOwnership(repositoryId, userId);
+    const { from, to } = parseAndValidateAnalyticsQuery(query);
     return this.analyticsService.getRepositoryContributors({
       repositoryId,
-      from: from ? new Date(from) : undefined,
-      to: to ? new Date(to) : undefined,
+      from,
+      to,
     });
   }
 
