@@ -341,6 +341,67 @@ async function runTests() {
     console.log('✔ getRepositoryActivity & getRepositoryContributors: return weekly trends and contributors');
   }
 
+  // 10. Snapshot-first read & stale/unavailable analytics error handling
+  {
+    const { commitMetrics, prMetrics, reviewMetrics } = makeMockMetrics();
+    const db = {
+      client: {
+        $queryRaw: makeQueryRawFn([]),
+        metricSnapshot: {
+          findFirst: async () => ({
+            id: 'snap-hit-1',
+            totalCommits: 99,
+            uniqueContributors: 7,
+            totalPullRequests: 10,
+            openPullRequests: 2,
+            closedPullRequests: 2,
+            mergedPullRequests: 6,
+            mergeRate: 75,
+            averageTimeToMerge: 1800,
+            totalReviews: 12,
+            approvedReviews: 8,
+            changesRequested: 2,
+          }),
+        },
+        repository: {
+          findUnique: async ({ where }: any) => {
+            if (where.id === 'unsynced-repo') return { id: 'unsynced-repo', lastSyncedAt: null };
+            if (where.id === 'stale-repo') return { id: 'stale-repo', lastSyncedAt: new Date('2020-01-01T00:00:00Z') };
+            return { id: 'fresh-repo', lastSyncedAt: new Date() };
+          },
+        },
+      },
+    } as any;
+
+    const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
+    const snapResult = await service.getRepositoryAnalytics({
+      repositoryId: 'fresh-repo',
+      from: new Date('2024-03-01T00:00:00Z'),
+      to: new Date('2024-03-01T23:59:59Z'),
+    });
+    assert.strictEqual(snapResult.commits.total, 99);
+    assert.strictEqual(snapResult.cached, true);
+
+    await service.assertAnalyticsFresh('fresh-repo', 24);
+
+    let threwUnavailable = false;
+    try {
+      await service.assertAnalyticsFresh('unsynced-repo', 24);
+    } catch {
+      threwUnavailable = true;
+    }
+    assert.strictEqual(threwUnavailable, true);
+
+    let threwStale = false;
+    try {
+      await service.assertAnalyticsFresh('stale-repo', 24);
+    } catch {
+      threwStale = true;
+    }
+    assert.strictEqual(threwStale, true);
+    console.log('✔ snapshot-first read & assertAnalyticsFresh: handles snapshots, unavailable, and stale analytics');
+  }
+
   console.log('\n✅ All AnalyticsService tests passed!');
 }
 

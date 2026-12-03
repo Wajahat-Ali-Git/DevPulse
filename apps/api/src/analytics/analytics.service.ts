@@ -1,4 +1,4 @@
-import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Injectable, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@devpulse/database';
 import { Logger } from '@devpulse/logger';
 import { DatabaseService } from '../database.service';
@@ -160,6 +160,67 @@ export class AnalyticsService {
       if (hit) {
         this.logger.info('getRepositoryAnalytics cache hit', { repositoryId, cacheKey });
         return { ...hit, cached: true };
+      }
+
+      // Read from persisted MetricSnapshot when exact reporting period matches
+      if (from && to && this.database.client.metricSnapshot?.findFirst) {
+        const periodType = granularity === 'week' ? 'WEEKLY' : 'DAILY';
+        const snapshot = await this.database.client.metricSnapshot.findFirst({
+          where: {
+            repositoryId,
+            periodType,
+            periodStart: from,
+            periodEnd: to,
+          },
+        });
+
+        if (snapshot) {
+          this.logger.info('getRepositoryAnalytics snapshot hit', {
+            repositoryId,
+            snapshotId: snapshot.id,
+          });
+          return {
+            repositoryId,
+            period: { from: from.toISOString(), to: to.toISOString() },
+            commits: {
+              total: snapshot.totalCommits,
+              uniqueContributors: snapshot.uniqueContributors,
+              trend: [],
+            },
+            pullRequests: {
+              total: snapshot.totalPullRequests,
+              open: snapshot.openPullRequests,
+              closed: snapshot.closedPullRequests,
+              merged: snapshot.mergedPullRequests,
+              mergeRatePercent: snapshot.mergeRate,
+              durations: {
+                avgSecondsToMerge: snapshot.averageTimeToMerge,
+                avgSecondsToClose: null,
+              },
+              createdTrend: [],
+              mergedTrend: [],
+            },
+            reviews: {
+              total: snapshot.totalReviews,
+              approved: snapshot.approvedReviews,
+              changesRequested: snapshot.changesRequested,
+              commented: Math.max(0, snapshot.totalReviews - snapshot.approvedReviews - snapshot.changesRequested),
+              dismissed: 0,
+              totalIncludingDismissed: snapshot.totalReviews,
+              perPr: {
+                totalReviews: snapshot.totalReviews,
+                totalPullRequests: snapshot.totalPullRequests,
+                avgReviewsPerPr:
+                  snapshot.totalPullRequests > 0
+                    ? Math.round((snapshot.totalReviews / snapshot.totalPullRequests) * 100) / 100
+                    : null,
+              },
+              durations: { avgSecondsToFirstReview: null },
+              trend: [],
+            },
+            cached: true,
+          };
+        }
       }
     }
 
@@ -736,5 +797,32 @@ export class AnalyticsService {
       commitContributors,
       reviewers,
     };
+  }
+
+  /**
+   * Ensures repository analytics are available and not stale beyond maxStaleHours.
+   */
+  async assertAnalyticsFresh(repositoryId: string, maxStaleHours = 24): Promise<void> {
+    const repo = await this.database.client.repository.findUnique({
+      where: { id: repositoryId },
+      select: { id: true, lastSyncedAt: true },
+    });
+
+    if (!repo) {
+      throw new NotFoundException(`Repository "${repositoryId}" not found`);
+    }
+
+    if (!repo.lastSyncedAt) {
+      throw new ServiceUnavailableException(
+        `Analytics for repository "${repositoryId}" are not yet available; initial sync has not completed.`,
+      );
+    }
+
+    const ageMs = Date.now() - repo.lastSyncedAt.getTime();
+    if (ageMs > maxStaleHours * 60 * 60 * 1000) {
+      throw new ServiceUnavailableException(
+        `Analytics for repository "${repositoryId}" are stale (last synced ${repo.lastSyncedAt.toISOString()}). Please trigger a sync or recalculation.`,
+      );
+    }
   }
 }
