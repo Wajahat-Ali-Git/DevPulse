@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { SnapshotPeriodType } from '@devpulse/database';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AnalyticsService } from './analytics.service';
@@ -10,8 +10,10 @@ import {
   AnalyticsQueryDto,
   parseAndValidateAnalyticsQuery,
 } from './dto/analytics-query.dto';
+import { AnalyticsRateLimitGuard } from './guards/analytics-rate-limit.guard';
 
 @Controller('analytics')
+@UseGuards(AnalyticsRateLimitGuard)
 export class AnalyticsController {
   constructor(
     private readonly analyticsService: AnalyticsService,
@@ -155,18 +157,22 @@ export class AnalyticsController {
 
   /**
    * GET /analytics/users/:userId
-   * Returns aggregated commit, pull request, and review analytics for a user.
+   * Returns aggregated commit, pull request, and review analytics for the authenticated user.
    */
   @Get('users/:userId')
   async getUserAnalytics(
     @Param('userId') userId: string,
+    @CurrentUser('sub') currentUserId: string,
     @Query('workspaceId') workspaceId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('bypassCache') bypassCache?: string,
   ) {
+    if (userId !== currentUserId) {
+      throw new ForbiddenException('You can only access your own analytics');
+    }
     return this.analyticsService.getUserAnalytics({
-      userId,
+      userId: currentUserId,
       workspaceId,
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
@@ -180,6 +186,7 @@ export class AnalyticsController {
    */
   @Post('calculations/trigger')
   async triggerCalculation(
+    @CurrentUser('sub') currentUserId: string,
     @Body()
     body: {
       userId?: string | null;
@@ -190,8 +197,11 @@ export class AnalyticsController {
       trigger?: CalculationTriggerType;
     },
   ) {
+    if (body.repositoryId) {
+      await this.analyticsService.verifyRepositoryOwnership(body.repositoryId, currentUserId);
+    }
     return this.analyticsQueue.enqueueCalculation({
-      userId: body.userId ?? null,
+      userId: currentUserId,
       repositoryId: body.repositoryId ?? null,
       periodType: body.periodType,
       periodStart: new Date(body.periodStart),
