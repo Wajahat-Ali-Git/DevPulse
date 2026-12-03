@@ -20,6 +20,7 @@ import {
   ReviewDurationMetrics,
   ReviewCountByDate,
 } from '../metrics/review-metrics.service';
+import { AnalyticsOverviewResponseDto } from './dto/analytics-response.dto';
 
 // ---------------------------------------------------------------------------
 // Output types
@@ -368,25 +369,7 @@ export class AnalyticsService {
     workspaceId?: string;
     from?: Date;
     to?: Date;
-  }): Promise<{
-    userId: string;
-    totalRepositories: number;
-    commits: { total: number; uniqueContributors: number };
-    pullRequests: {
-      total: number;
-      open: number;
-      closed: number;
-      merged: number;
-      mergeRatePercent: number | null;
-    };
-    reviews: {
-      total: number;
-      approved: number;
-      changesRequested: number;
-      commented: number;
-      dismissed: number;
-    };
-  }> {
+  }): Promise<AnalyticsOverviewResponseDto> {
     const { userId, workspaceId, from, to } = options;
 
     const wsFilter = workspaceId ? Prisma.sql`AND r.workspace_id = ${workspaceId}` : Prisma.empty;
@@ -465,17 +448,44 @@ export class AnalyticsService {
     const commented = revCounts['COMMENTED'] ?? 0;
     const dismissed = revCounts['DISMISSED'] ?? 0;
 
+    const totalReviews = approved + changesRequested + commented;
+    const lastCalculatedAt = new Date().toISOString();
+
     return {
       userId,
-      totalRepositories,
-      commits: { total: totalCommits, uniqueContributors },
+      summary: {
+        totalRepositories,
+        totalCommits,
+        uniqueContributors,
+        totalPullRequests: prTotal,
+        totalReviews,
+        mergeRatePercent,
+      },
+      activity: {
+        totalCommits,
+        uniqueContributors,
+      },
       pullRequests: { total: prTotal, open, closed, merged, mergeRatePercent },
       reviews: {
-        total: approved + changesRequested + commented,
+        total: totalReviews,
         approved,
         changesRequested,
         commented,
         dismissed,
+      },
+      repositories: {
+        total: totalRepositories,
+      },
+      lastCalculatedAt,
+      metadata: {
+        period: {
+          from: from ? from.toISOString() : null,
+          to: to ? to.toISOString() : null,
+        },
+        dataFreshness: {
+          lastCalculatedAt,
+          status: 'fresh',
+        },
       },
     };
   }

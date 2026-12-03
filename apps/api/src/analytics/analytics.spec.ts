@@ -207,12 +207,15 @@ async function runTests() {
 
     const service = new AnalyticsService(db, commitMetrics, prMetrics, reviewMetrics);
     const overview = await service.getUserOverview({ userId: 'user-1' });
-    assert.strictEqual(overview.totalRepositories, 4);
-    assert.strictEqual(overview.commits.total, 120);
-    assert.strictEqual(overview.commits.uniqueContributors, 6);
+    assert.strictEqual(overview.summary.totalRepositories, 4);
+    assert.strictEqual(overview.summary.totalCommits, 120);
+    assert.strictEqual(overview.activity.uniqueContributors, 6);
     assert.strictEqual(overview.pullRequests.total, 14);
     assert.strictEqual(overview.pullRequests.mergeRatePercent, 75);
     assert.strictEqual(overview.reviews.total, 20);
+    assert.strictEqual(overview.repositories.total, 4);
+    assert.ok(overview.lastCalculatedAt);
+    assert.strictEqual(overview.metadata.dataFreshness.status, 'fresh');
     console.log('✔ getUserOverview: aggregates metrics across connected repositories');
   }
 
