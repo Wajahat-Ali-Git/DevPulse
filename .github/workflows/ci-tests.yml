@@ -1,0 +1,57 @@
+name: Integration & Unit Tests
+
+on:
+  push:
+    branches: [dev, main, 'Issue/**']
+  pull_request:
+    branches: [dev, main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Start isolated test PostgreSQL & Redis
+        run: docker compose -f docker-compose.test.yml up -d --wait
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @devpulse/database exec prisma generate
+
+      - name: Build workspace packages
+        run: pnpm build
+
+      - name: Run API tests
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://devpulse_test:devpulse_test_password@localhost:5433/devpulse_test
+          REDIS_URL: redis://localhost:6380
+          JWT_SECRET: test-jwt-secret-key-at-least-32-characters-long
+          TOKEN_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          GITHUB_CLIENT_ID: test-github-client-id
+          GITHUB_CLIENT_SECRET: test-github-client-secret
+          GITHUB_WEBHOOK_SECRET: test-github-webhook-secret
+        run: pnpm --filter @devpulse/api test
+
+      - name: Run Worker tests
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://devpulse_test:devpulse_test_password@localhost:5433/devpulse_test
+          REDIS_URL: redis://localhost:6380
+          GITHUB_WEBHOOK_SECRET: test-github-webhook-secret
+        run: pnpm --filter @devpulse/worker test
+
+      - name: Clean up test containers
+        if: always()
+        run: docker compose -f docker-compose.test.yml down -v
