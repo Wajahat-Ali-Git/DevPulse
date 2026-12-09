@@ -29,6 +29,9 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm --filter @devpulse/database exec prisma generate
 
+      - name: Build workspace packages
+        run: pnpm build
+
       - name: Run API tests
         env:
           NODE_ENV: test
