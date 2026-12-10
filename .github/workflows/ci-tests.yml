@@ -30,7 +30,7 @@ jobs:
         run: pnpm --filter @devpulse/database exec prisma generate
 
       - name: Build workspace packages
-        run: pnpm build
+        run: pnpm --filter @devpulse/api... --filter @devpulse/worker... build
 
       - name: Run API tests
         env:
